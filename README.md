@@ -1,6 +1,8 @@
 # Beyond Full Rank: Jacobian Volume Inversion in Gaussianized JEPAs
 
-Code, deterministic TSV ledgers, figure scripts, and LaTeX sources for **Beyond Full Rank: Jacobian Volume Inversion in Gaussianized JEPAs**.
+**Authors:** Recep Kerem Çelik\* and Can Göloğlu\* (\*Equal contribution) — **[Preprint PDF (`paper/main.pdf`)](paper/main.pdf)**
+
+Code, machine-checked Lean 4 proofs, deterministic TSV ledgers, figure scripts, and LaTeX sources for **Beyond Full Rank: Jacobian Volume Inversion in Gaussianized JEPAs**.
 
 ## Overview
 
@@ -103,6 +105,7 @@ uv run python scripts/prepare_imagenet_val.py
 uv run python scripts/run_feature_space_controls.py --protocol imagenet --imagenet-val data/imagenet-1k/val
 ```
 
-## License
+## License and Copyright
 
-MIT — see [LICENSE](LICENSE).
+- **Manuscript, figures, and compiled PDF (`paper/`):** Copyright © 2026 Recep Kerem Çelik and Can Göloğlu. All rights reserved. Redistribution or republication of the manuscript text, figures, or PDF without explicit written permission from both authors is prohibited (except as permitted under an applicable preprint server's distribution license once deposited by the authors).
+- **Source code, scripts, tests, result tables, and Lean 4 formalization (`src/`, `scripts/`, `tests/`, `results/`, `lean/`):** Licensed under the MIT License — see [LICENSE](LICENSE).

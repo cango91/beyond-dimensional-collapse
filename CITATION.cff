@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: "If you reference this work or software, please cite the manuscript below."
+title: "Beyond Full Rank: Jacobian Volume Inversion in Gaussianized JEPAs"
+type: software
+version: "0.1.0"
+date-released: "2026-12-22"
+url: "https://github.com/cango91/beyond-full-rank"
+repository-code: "https://github.com/cango91/beyond-full-rank"
+license: MIT
+authors:
+  - family-names: "Çelik"
+    given-names: "Recep Kerem"
+    email: "keremsoff@gmail.com"
+  - family-names: "Göloğlu"
+    given-names: "Can"
+    email: "can@xn--glolu-jua30a.com"
+preferred-citation:
+  type: unpublished
+  title: "Beyond Full Rank: Jacobian Volume Inversion in Gaussianized JEPAs"
+  year: 2026
+  url: "https://github.com/cango91/beyond-full-rank"
+  notes: "Equal contribution by Recep Kerem Çelik and Can Göloğlu."
+  authors:
+    - family-names: "Çelik"
+      given-names: "Recep Kerem"
+    - family-names: "Göloğlu"
+      given-names: "Can"

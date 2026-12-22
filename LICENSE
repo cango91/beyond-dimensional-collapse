@@ -1,6 +1,8 @@
-MIT License
+MIT License (Software, Scripts, Tests, Result Tables, and Lean 4 Proofs)
 
 Copyright (c) 2026 Recep Kerem Çelik and Can Göloğlu
+
+Note on Manuscript Copyright: The manuscript prose, figures, LaTeX sources, and compiled PDFs in `paper/` are NOT licensed under the MIT License; they are Copyright (c) 2026 Recep Kerem Çelik and Can Göloğlu, all rights reserved. The MIT License below applies to the software, experiment/plotting scripts, tests, data tables, and Lean 4 formalization in this repository.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

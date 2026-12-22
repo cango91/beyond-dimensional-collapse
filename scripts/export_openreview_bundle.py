@@ -68,6 +68,12 @@ def strip_for_blind_review(tex: str) -> str:
 
 def _scrub_readme(readme: str) -> str:
     cleaned = re.sub(r"https?://github\.com/[^\s)\]]+", "[anonymous-repository]", readme)
+    cleaned = re.sub(r"^\*\*Authors:\*\*.*?\n\n", "", cleaned, flags=re.MULTILINE)
+    cleaned = re.sub(
+        r"Copyright © 2026 [^\n.]+\.",
+        "Copyright © 2026 Anonymous Authors.",
+        cleaned,
+    )
     for token in FORBIDDEN_BLIND_TOKENS:
         if "-" in token and "/" not in token:
             cleaned = cleaned.replace(token, "anonymous-jepa-score")

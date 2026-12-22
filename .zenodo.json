@@ -1,0 +1,24 @@
+{
+  "title": "Beyond Full Rank: Jacobian Volume Inversion in Gaussianized JEPAs",
+  "upload_type": "publication",
+  "publication_type": "preprint",
+  "description": "Preprint manuscript, machine-checked Lean 4 formalization (53 declarations), deterministic TSV result ledgers, and PyTorch experiment/plotting code for 'Beyond Full Rank: Jacobian Volume Inversion in Gaussianized JEPAs' (Recep Kerem Çelik and Can Göloğlu, equal contribution). Code is MIT-licensed; manuscript, figures, and PDF are Copyright (c) 2026 Recep Kerem Çelik and Can Göloğlu, all rights reserved.",
+  "creators": [
+    {
+      "name": "Çelik, Recep Kerem"
+    },
+    {
+      "name": "Göloğlu, Can"
+    }
+  ],
+  "access_right": "open",
+  "license": "other-open",
+  "keywords": [
+    "self-supervised learning",
+    "JEPA",
+    "LeJEPA",
+    "out-of-distribution detection",
+    "Jacobian",
+    "Lean 4"
+  ]
+}
