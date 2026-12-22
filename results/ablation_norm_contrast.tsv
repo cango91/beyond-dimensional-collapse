@@ -1,0 +1,6 @@
+norm_mode	conv_depth	normalized	lam	mn_auroc	mn_auroc_sd	km_auroc	km_auroc_sd	shuf_auroc	shuf_auroc_sd	lp_z32	lp_z32_sd	lp_conv2048	lp_conv2048_sd	corr_score_log_pixstd	corr_score_log_pixstd_sd	contrast_shift_2x_vs_05x	contrast_shift_sd	centered_shift_125_vs_080	centered_shift_sd
+plain_conv3	3	False	0.94	0.5489	0.0375	0.3196	0.026	0.1545	0.0328	70.03	1.53	88.21	0.09	-0.2779	0.1645	-25.95	5.23	-11.19	1.0
+groupnorm_conv3	3	True	0.94	0.3577	0.0163	0.3191	0.0151	0.1122	0.0073	57.19	2.67	89.04	0.11	-0.0464	0.0392	-34.69	2.82	-9.74	0.37
+plain_res_conv6	6	False	0.94	0.3661	0.0146	0.2763	0.0315	0.1651	0.0304	62.07	1.48	88.19	0.08	-0.2705	0.1612	-99.45	24.44	-17.37	3.01
+preln_res_conv6	6	True	0.94	0.1599	0.0701	0.1554	0.0573	0.1049	0.0054	47.67	3.22	88.05	0.39	-0.0674	0.0407	-28.49	3.15	-6.04	1.12
+plain_conv3_frozen_ln	3	True	0.94	0.3439	0.0354	0.2638	0.0093	0.1522	0.0057	69.81	1.46	88.21	0.09	-0.3609	0.1093	-50.47	3.3	-16.05	1.03

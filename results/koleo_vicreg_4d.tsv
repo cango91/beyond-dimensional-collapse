@@ -1,0 +1,10 @@
+setting	ambient_dim	emb_dim	arch	reg_kind	lam	aug_sigma	sp_pure	sp_pure_sd	sp_cov	sp_cov_sd	rankme	rankme_sd	tr_cov_per_d	cov_err
+RealNVP4D_KL	4	4	flow	kl	0.15	0.14	0.9376	0.002	0.9764	0.0006	3.994	0.001	0.694	0.3152
+RealNVP4D_KoLeo	4	4	flow	koleo	0.15	0.14	0.9117	0.0018	0.9462	0.003	3.99	0.005	0.65	0.3631
+RealNVP4D_SIGReg	4	4	flow	sigreg	0.15	0.14	-0.3122	0.0705	-0.0247	0.0645	3.996	0.001	0.7907	0.2204
+ResMLP4D_KoLeo	4	4	mlp	koleo	0.15	0.14	0.9601	0.0036	0.9669	0.0024	3.995	0.001	0.6607	0.346
+ResMLP4D_VICReg	4	4	mlp	vicreg	0.15	0.14	-0.7917	0.0238	-0.4195	0.0902	3.996	0.002	1.1421	0.1788
+ResMLP4D_SIGReg	4	4	mlp	sigreg	0.15	0.14	-0.8667	0.0209	-0.7204	0.0885	3.995	0.003	0.7951	0.2202
+Spiral8to4_KoLeo	8	4	mlp	koleo	0.15	0.1	0.2966	0.0236	0.6392	0.007	3.974	0.018	0.5923	0.4277
+Spiral8to4_VICReg	8	4	mlp	vicreg	0.15	0.1	-0.5418	0.0244	-0.1454	0.0984	3.871	0.194	1.1861	0.4087
+Spiral8to4_SIGReg	8	4	mlp	sigreg	0.15	0.1	-0.5279	0.0516	-0.0224	0.0821	3.986	0.016	0.7855	0.2541
