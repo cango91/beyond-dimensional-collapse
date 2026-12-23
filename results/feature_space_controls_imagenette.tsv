@@ -23,3 +23,6 @@ ijepa_h_patch	Imagenette train fit / val eval	1000	500	500	10	dtd	0.99	0.0031	0.
 clean_h64	Imagenette train fit / val eval	1000	500	500	10	shuf	0.4309	0.0183	0.5064	0.0183	0.4851	0.0182	0.5205	0.0185	0.5519	0.0181
 clean_h64	Imagenette train fit / val eval	1000	500	500	10	ninco	0.3908	0.0178	0.6216	0.0173	0.5148	0.0178	0.6316	0.0175	0.6652	0.0172
 clean_h64	Imagenette train fit / val eval	1000	500	500	10	dtd	0.4902	0.018	0.7117	0.0163	0.5844	0.0179	0.686	0.0164	0.662	0.0169
+dino1_s_cls	Imagenette train fit / val eval	1000	500	500	10	shuf	0.7677	0.0147	0.7819	0.0148	0.6622	0.0168	0.768	0.0146	0.7925	0.0143
+dino1_s_cls	Imagenette train fit / val eval	1000	500	500	10	ninco	0.9926	0.0017	0.977	0.004	0.984	0.0031	0.9919	0.0018	0.9773	0.0039
+dino1_s_cls	Imagenette train fit / val eval	1000	500	500	10	dtd	0.9988	0.0007	0.9906	0.0026	0.998	0.001	0.9986	0.0007	0.9923	0.0022

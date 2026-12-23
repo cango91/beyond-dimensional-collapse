@@ -68,6 +68,8 @@ def strip_for_blind_review(tex: str) -> str:
 
 def _scrub_readme(readme: str) -> str:
     cleaned = re.sub(r"https?://github\.com/[^\s)\]]+", "[anonymous-repository]", readme)
+    cleaned = re.sub(r"\s*\(revision history in \[CHANGELOG\.md\]\(CHANGELOG\.md\)\)", "", cleaned)
+    cleaned = re.sub(r"^[ \t]*├── CHANGELOG\.md\r?\n", "", cleaned, flags=re.MULTILINE)
     cleaned = re.sub(r"^\*\*Authors:\*\*.*?\n\n", "", cleaned, flags=re.MULTILINE)
     cleaned = re.sub(
         r"Copyright © 2026 [^\n.]+\.",

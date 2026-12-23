@@ -662,10 +662,349 @@ def run_ref_h64_spectrum(device: torch.device) -> None:
     print("Appended 3-seed ref_h64 spectrum to singular_spectra_curves.tsv")
 
 
+def _multiseed_paired_auroc_diff(
+    s1_id_l: list[np.ndarray],
+    s1_o_l: list[np.ndarray],
+    s10_id_l: list[np.ndarray],
+    s10_o_l: list[np.ndarray],
+    n_boot: int = 2000,
+    seed: int = 2027,
+) -> tuple[float, float, float, float]:
+    """Bootstrap mean per-seed AUROC difference across shared image resamples plus cross-seed SD."""
+    n_id, n_ood = len(s1_id_l[0]), len(s1_o_l[0])
+    y_b = np.concatenate([np.ones(n_id), np.zeros(n_ood)])
+    point_diffs = [
+        float(roc_auc_score(y_b, np.concatenate([a, b])) - roc_auc_score(y_b, np.concatenate([c, d])))
+        for a, b, c, d in zip(s1_id_l, s1_o_l, s10_id_l, s10_o_l)
+    ]
+    mean_diff = float(np.mean(point_diffs))
+    seed_sd = sample_sd(point_diffs)
+    rng = np.random.default_rng(seed)
+    boot_means = np.empty(n_boot, dtype=np.float64)
+    for b_idx in range(n_boot):
+        ii = rng.integers(0, n_id, size=n_id)
+        io = rng.integers(0, n_ood, size=n_ood)
+        acc = 0.0
+        for a, b, c, d in zip(s1_id_l, s1_o_l, s10_id_l, s10_o_l):
+            acc += float(
+                roc_auc_score(y_b, np.concatenate([a[ii], b[io]]))
+                - roc_auc_score(y_b, np.concatenate([c[ii], d[io]]))
+            )
+        boot_means[b_idx] = acc / len(s1_id_l)
+    boot_se = float(np.std(boot_means, ddof=1))
+    tot_se = math.hypot(boot_se, seed_sd)
+    centered = boot_means - float(np.mean(boot_means))
+    scale = tot_se / boot_se if boot_se > 0 else 1.0
+    ci_lo, ci_hi = np.percentile(mean_diff + centered * scale, [2.5, 97.5])
+    return mean_diff, tot_se, float(ci_lo), float(ci_hi)
+
+
+def run_ablation224_addons(device: torch.device, ties_only: bool = False) -> None:
+    """Append 3-seed per-rank spectra, 8-view MC, zero-shot CLS, and SSD tie checks for 224^2 ablations."""
+    from jepa_score.metrics import fit_ssd_kmeans_mahalanobis_scorer
+    from jepa_score.pretrained_vits import FeatureTapModule, PretrainedLeJEPAViT
+    from run_spectral_and_crop_controls import _winner_label, _zero_shot_token_metrics
+
+    img_tfm = transforms.Compose([transforms.Resize(256), transforms.CenterCrop(224), transforms.ToTensor()])
+    inet_tr = datasets.Imagenette(root=str(DATA_DIR), split="train", size="320px", download=False, transform=img_tfm)
+    inet_val = datasets.Imagenette(root=str(DATA_DIR), split="val", size="320px", download=False, transform=img_tfm)
+    fit_idx = stratified_indices([s[1] for s in inet_tr._samples], 1000, seed=2027)
+    ev500_idx = stratified_indices([s[1] for s in inet_val._samples], 500, seed=2027)
+    ev200_idx = stratified_indices([s[1] for s in inet_val._samples], 200, seed=2027)
+
+    id_fit = _norm_imagenet(torch.stack([inet_tr[int(i)][0] for i in fit_idx])).to(device)
+    id500_01 = torch.stack([inet_val[int(i)][0] for i in ev500_idx])
+    sh500_01 = make_patch_shuffled(id500_01, grid=4, seed=777)
+    ood500 = dict(_load_native_224_ood(img_tfm, n_ev=500))
+    id500 = _norm_imagenet(id500_01).to(device)
+    sh500 = _norm_imagenet(sh500_01).to(device)
+    ni500 = _norm_imagenet(ood500["ninco"]).to(device)
+    dt500 = _norm_imagenet(ood500["dtd"]).to(device)
+    in_ood = _norm_imagenet(ood500["inat"]).to(device)
+
+    id200_01 = torch.stack([inet_val[int(i)][0] for i in ev200_idx])
+    sh200_01 = make_patch_shuffled(id200_01, grid=4, seed=777)
+    ni200_01 = dict(_load_native_224_ood(img_tfm, n_ev=200))["ninco"]
+    vw_id = [v.to(device) for v in _imagenet_global_views_batch(id200_01, num_views=8, seed=3001)]
+    vw_sh = [v.to(device) for v in _imagenet_global_views_batch(sh200_01, num_views=8, seed=3002)]
+    vw_ni = [v.to(device) for v in _imagenet_global_views_batch(ni200_01, num_views=8, seed=3003)]
+    id200, sh200, ni200 = _norm_imagenet(id200_01).to(device), _norm_imagenet(sh200_01).to(device), _norm_imagenet(ni200_01).to(device)
+    u64 = make_orthonormal_probes(64, 64, seed=77)
+    y_bin500 = np.concatenate([np.ones(500), np.zeros(500)])
+    y_bin200 = np.concatenate([np.ones(200), np.zeros(200)])
+
+    spec_path = RESULTS_DIR / "singular_spectra_curves.tsv"
+    va_path = RESULTS_DIR / "view_averaged_jepa_score.tsv"
+    zs_path = RESULTS_DIR / "zero_shot_baselines.tsv"
+    tie_path = RESULTS_DIR / "table2_uniform_probes_and_ties.tsv"
+    drop_spec = {"ref_lam931_h64", "ref_nobn_lam931_h64"}
+    drop_va = {"ref_lam931_h64_3seed", "ref_nobn_lam931_h64_3seed"}
+    drop_zs = {"ref_lam931_h64_cls_3seed"}
+    drop_tie = {"ref_h64", "ref_lam931_h64", "ref_nobn_lam931_h64", "ref_nobn_h64", "ref_stopgrad_h64"}
+
+    spec_rows = [r for r in csv.DictReader(spec_path.open(), delimiter="\t") if r["model_key"] not in drop_spec]
+    va_rows = [r for r in csv.DictReader(va_path.open(), delimiter="\t") if r["benchmark"] not in drop_va]
+    zs_rows = [r for r in csv.DictReader(zs_path.open(), delimiter="\t") if r["model_key"] not in drop_zs]
+    tie_rows = [r for r in csv.DictReader(tie_path.open(), delimiter="\t") if r["model_key"] not in drop_tie]
+
+    arms = [
+        ("ref_h64", "native224_ref", True, False, False),
+        ("ref_lam931_h64", "native224_lam931", True, not ties_only, not ties_only),
+        ("ref_nobn_lam931_h64", "native224_nobn_lam931", False, not ties_only, False),
+        ("ref_nobn_h64", "native224_nobn", False, False, False),
+        ("ref_stopgrad_h64", "native224_stopgrad", True, False, False),
+    ]
+    for m_key, run_pref, proj_bn, do_spec_va, do_zs in arms:
+        ckpts = [RESULTS_DIR / "checkpoints" / f"{run_pref}_s{sd}" / "epoch_200.pt" for sd in (42, 43, 44)]
+        if not all(p.exists() for p in ckpts):
+            continue
+        seed_tsvs = [list(csv.DictReader((RESULTS_DIR / f"{run_pref}_s{sd}.tsv").open(), delimiter="\t"))[0] for sd in (42, 43, 44)]
+        id_m_all, sh_m_all, ni_m_all, sh_au_all, ni_au_all = [], [], [], [], []
+        va_acc: dict[str, list[float]] = {"sh_pl": [], "sh_mn": [], "sh_eq": [], "ni_pl": [], "ni_mn": [], "ni_eq": []}
+        zs_acc: dict[str, list[float]] = {}
+        s1_id_l, s10_id_l = [], []
+        s1_o_l: dict[str, list[np.ndarray]] = {"shuf": [], "ninco": [], "dtd": []}
+        s10_o_l: dict[str, list[np.ndarray]] = {"shuf": [], "ninco": [], "dtd": []}
+
+        for p in ckpts:
+            ck = torch.load(p, map_location="cpu", weights_only=False)
+            raw_m = PretrainedLeJEPAViT(384, 12, 6, 16, 224, 64, projector_bn=proj_bn)
+            raw_m.load_state_dict(ck["model"])
+            fm = raw_m.fused_eval_copy().to(device)
+            hd = FeatureTapModule(fm, "head")
+            with torch.no_grad():
+                zf = torch.cat([hd(id_fit[i : i + 64]).cpu() for i in range(0, len(id_fit), 64)]).numpy()
+                zi = torch.cat([hd(id500[i : i + 64]).cpu() for i in range(0, len(id500), 64)]).numpy()
+                zo_map = {
+                    "shuf": torch.cat([hd(sh500[i : i + 64]).cpu() for i in range(0, len(sh500), 64)]).numpy(),
+                    "ninco": torch.cat([hd(ni500[i : i + 64]).cpu() for i in range(0, len(ni500), 64)]).numpy(),
+                    "dtd": torch.cat([hd(dt500[i : i + 64]).cpu() for i in range(0, len(dt500), 64)]).numpy(),
+                }
+            s1f = fit_ssd_kmeans_mahalanobis_scorer(zf, n_clusters=1, reg=0.1, l2_normalize=True, seed=0)
+            s10f = fit_ssd_kmeans_mahalanobis_scorer(zf, n_clusters=10, reg=0.1, l2_normalize=True, seed=0)
+            s1_id_l.append(s1f(zi))
+            s10_id_l.append(s10f(zi))
+            for sp_k, ho in zo_map.items():
+                s1_o_l[sp_k].append(s1f(ho))
+                s10_o_l[sp_k].append(s10f(ho))
+
+            if do_spec_va:
+                ls_id = np.log(eval_vit_vjp_spectrum(hd, id500, num_probes=64, batch_size=25, probes=u64)[1])
+                ls_sh = np.log(eval_vit_vjp_spectrum(hd, sh500, num_probes=64, batch_size=25, probes=u64)[1])
+                ls_ni = np.log(eval_vit_vjp_spectrum(hd, ni500, num_probes=64, batch_size=25, probes=u64)[1])
+                id_m_all.append(ls_id.mean(0))
+                sh_m_all.append(ls_sh.mean(0))
+                ni_m_all.append(ls_ni.mean(0))
+                sh_au_all.append([float(roc_auc_score(y_bin500, np.concatenate([ls_id[:, k], ls_sh[:, k]]))) for k in range(64)])
+                ni_au_all.append([float(roc_auc_score(y_bin500, np.concatenate([ls_id[:, k], ls_ni[:, k]]))) for k in range(64)])
+
+                s_id_c = np.log(eval_vit_vjp_spectrum(hd, id200, num_probes=64, batch_size=25, probes=u64)[1]).sum(1)
+                s_sh_c = np.log(eval_vit_vjp_spectrum(hd, sh200, num_probes=64, batch_size=25, probes=u64)[1]).sum(1)
+                s_ni_c = np.log(eval_vit_vjp_spectrum(hd, ni200, num_probes=64, batch_size=25, probes=u64)[1]).sum(1)
+                s_id_v = np.stack([np.log(eval_vit_vjp_spectrum(hd, vw, num_probes=64, batch_size=25, probes=u64)[1]).sum(1) for vw in vw_id], axis=0)
+                s_sh_v = np.stack([np.log(eval_vit_vjp_spectrum(hd, vw, num_probes=64, batch_size=25, probes=u64)[1]).sum(1) for vw in vw_sh], axis=0)
+                s_ni_v = np.stack([np.log(eval_vit_vjp_spectrum(hd, vw, num_probes=64, batch_size=25, probes=u64)[1]).sum(1) for vw in vw_ni], axis=0)
+                for kp, sc_o, sv_o in [("sh", s_sh_c, s_sh_v), ("ni", s_ni_c, s_ni_v)]:
+                    va_acc[f"{kp}_pl"].append(float(roc_auc_score(y_bin200, np.concatenate([s_id_c, sc_o]))))
+                    va_acc[f"{kp}_mn"].append(float(roc_auc_score(y_bin200, np.concatenate([s_id_v.mean(0), sv_o.mean(0)]))))
+                    va_acc[f"{kp}_eq"].append(float(roc_auc_score(y_bin200, np.concatenate([_mc_eq4_score(s_id_v), _mc_eq4_score(sv_o)]))))
+
+            if do_zs:
+                id_zs = _zero_shot_token_metrics(fm, id500)
+                for sp_k, x_o in [("shuf", sh500), ("ninco", ni500), ("dtd", dt500), ("inat", in_ood)]:
+                    oo_zs = _zero_shot_token_metrics(fm, x_o)
+                    for sc_name in ("zero_rad", "preln_norm", "neg_preln_norm", "patch_coherence", "patch_dispersion"):
+                        est, _ = bootstrap_auroc_se(id_zs[sc_name], oo_zs[sc_name], n_boot=500, seed=71)
+                        zs_acc.setdefault(f"{sp_k}_{sc_name}", []).append(est)
+            del fm, hd
+            if device.type == "cuda":
+                torch.cuda.empty_cache()
+
+        r_tie: dict[str, object] = {
+            "model_key": m_key,
+            "n_seeds": 3,
+            "emb_dim": 64,
+            "lp_imagenette_cls": round(float(np.mean([float(x["lp_cls"]) for x in seed_tsvs])), 2),
+            "lp_imagenette_cls_sd": round(sample_sd([float(x["lp_cls"]) for x in seed_tsvs]), 2),
+            "lp_imagenette_tap": round(float(np.mean([float(x["lp_head"]) for x in seed_tsvs])), 2),
+            "lp_imagenette_tap_sd": round(sample_sd([float(x["lp_head"]) for x in seed_tsvs]), 2),
+        }
+        for sp_k in ("shuf", "ninco", "dtd"):
+            a1s = [float(x[f"{sp_k}_ssd1"]) for x in seed_tsvs]
+            a10s = [float(x[f"{sp_k}_ssd10"]) for x in seed_tsvs]
+            mdiff, dse, clo, chi = _multiseed_paired_auroc_diff(
+                s1_id_l, s1_o_l[sp_k], s10_id_l, s10_o_l[sp_k], n_boot=2000, seed=2027,
+            )
+            r_tie.update({
+                f"{sp_k}_ssd1": round(float(np.mean(a1s)), 4),
+                f"{sp_k}_ssd1_se": round(sample_sd(a1s), 4),
+                f"{sp_k}_ssd10": round(float(np.mean(a10s)), 4),
+                f"{sp_k}_ssd10_se": round(sample_sd(a10s), 4),
+                f"{sp_k}_diff_s1_minus_s10": round(mdiff, 4),
+                f"{sp_k}_diff_se": round(dse, 4),
+                f"{sp_k}_diff_ci_lo": round(clo, 4),
+                f"{sp_k}_diff_ci_hi": round(chi, 4),
+                f"{sp_k}_bold_winners": _winner_label(clo, chi),
+            })
+        tie_rows.append(r_tie)  # type: ignore[arg-type]
+
+        if do_spec_va:
+            id_m, sh_m, ni_m = np.mean(id_m_all, axis=0), np.mean(sh_m_all, axis=0), np.mean(ni_m_all, axis=0)
+            id_sd, sh_sd, ni_sd = np.std(id_m_all, axis=0, ddof=1), np.std(sh_m_all, axis=0, ddof=1), np.std(ni_m_all, axis=0, ddof=1)
+            sh_au, ni_au = np.mean(sh_au_all, axis=0), np.mean(ni_au_all, axis=0)
+            sh_au_sd, ni_au_sd = np.std(sh_au_all, axis=0, ddof=1), np.std(ni_au_all, axis=0, ddof=1)
+            for k_idx in range(64):
+                spec_rows.append({
+                    "model_key": m_key, "emb_dim": "64", "n_eval": "500", "sv_rank": str(k_idx + 1),
+                    "id_mean": f"{round(float(id_m[k_idx]), 5)}", "id_se": f"{round(float(id_sd[k_idx]), 5)}",
+                    "shuf_mean": f"{round(float(sh_m[k_idx]), 5)}", "shuf_se": f"{round(float(sh_sd[k_idx]), 5)}",
+                    "ninco_mean": f"{round(float(ni_m[k_idx]), 5)}", "ninco_se": f"{round(float(ni_sd[k_idx]), 5)}",
+                    "mn_mean": "", "mn_se": "", "gap_shuf_se": "", "gap_ninco_se": "", "gap_mn_se": "",
+                    "shuf_auroc": f"{round(float(sh_au[k_idx]), 5)}", "shuf_auroc_sd": f"{round(float(sh_au_sd[k_idx]), 5)}",
+                    "ninco_auroc": f"{round(float(ni_au[k_idx]), 5)}", "ninco_auroc_sd": f"{round(float(ni_au_sd[k_idx]), 5)}",
+                    "mn_auroc": "",
+                })
+            for sp_lbl, kp in [("PatchShuf", "sh"), ("NINCO", "ni")]:
+                va_rows.append({
+                    "benchmark": f"{m_key}_3seed", "ood": sp_lbl, "num_views": "8", "n_eval": "200", "n_seeds": "3",
+                    "plugin_auroc": f"{round(float(np.mean(va_acc[f'{kp}_pl'])), 4)}",
+                    "plugin_uncertainty": f"{round(sample_sd(va_acc[f'{kp}_pl']), 4)}",
+                    "view_mean_auroc": f"{round(float(np.mean(va_acc[f'{kp}_mn'])), 4)}",
+                    "view_mean_uncertainty": f"{round(sample_sd(va_acc[f'{kp}_mn']), 4)}",
+                    "eq4_lse_auroc": f"{round(float(np.mean(va_acc[f'{kp}_eq'])), 4)}",
+                    "eq4_lse_uncertainty": f"{round(sample_sd(va_acc[f'{kp}_eq']), 4)}",
+                })
+        if do_zs:
+            r_z: dict[str, object] = {"model_key": f"{m_key}_cls_3seed", "n_eval": 500}
+            for k_s, vals in zs_acc.items():
+                r_z[k_s] = round(float(np.mean(vals)), 4)
+                r_z[f"{k_s}_se"] = round(sample_sd(vals), 4)
+            zs_rows.append(r_z)  # type: ignore[arg-type]
+        print(f"Completed 224^2 addons for {m_key}", flush=True)
+
+    if not ties_only:
+        write_tsv(spec_path, spec_rows)  # type: ignore[arg-type]
+        write_tsv(va_path, va_rows)  # type: ignore[arg-type]
+        write_tsv(zs_path, zs_rows)  # type: ignore[arg-type]
+    write_tsv(tie_path, tie_rows)  # type: ignore[arg-type]
+
+
+def run_cls_and_in1k_zeroshot(device: torch.device) -> None:
+    """Compute 384D CLS full-val diagnostics across 5 3-seed arms and IN-1K N_fit=0 zero-shot baselines."""
+    from jepa_score.pretrained_vits import (
+        FeatureTapModule,
+        PretrainedLeJEPAViT,
+        load_dino_vit_in1k,
+        load_dinov2_vit,
+        load_ijepa_vit_in1k,
+        load_lejepa_vit_in1k,
+        load_official_dino_vit,
+    )
+    from run_spectral_and_crop_controls import _zero_shot_token_metrics
+
+    img_tfm = transforms.Compose([transforms.Resize(256), transforms.CenterCrop(224), transforms.ToTensor()])
+    inet_val = datasets.Imagenette(root=str(DATA_DIR), split="val", size="320px", download=False, transform=img_tfm)
+    val_all = _norm_imagenet(torch.stack([inet_val[i][0] for i in range(len(inet_val))])).to(device)
+
+    cls_rows: list[dict[str, object]] = []
+    for m_key, run_pref, proj_bn in [
+        ("ref_h64", "native224_ref", True),
+        ("ref_nobn_h64", "native224_nobn", False),
+        ("ref_lam931_h64", "native224_lam931", True),
+        ("ref_nobn_lam931_h64", "native224_nobn_lam931", False),
+        ("ref_stopgrad_h64", "native224_stopgrad", True),
+    ]:
+        ckpts = [RESULTS_DIR / "checkpoints" / f"{run_pref}_s{sd}" / "epoch_200.pt" for sd in (42, 43, 44)]
+        if not all(p.exists() for p in ckpts):
+            continue
+        rm_l, tr_l, ce_l = [], [], []
+        for sd, p in zip((42, 43, 44), ckpts):
+            ck = torch.load(p, map_location="cpu", weights_only=False)
+            raw_m = PretrainedLeJEPAViT(384, 12, 6, 16, 224, 64, projector_bn=proj_bn)
+            raw_m.load_state_dict(ck["model"])
+            cls_mod = FeatureTapModule(raw_m.fused_eval_copy().to(device), "cls")
+            with torch.no_grad():
+                zc = torch.cat([cls_mod(val_all[i : i + 64]).float().cpu() for i in range(0, len(val_all), 64)]).numpy()
+            rm_v = float(rankme(zc))
+            tr_v = float(np.trace(np.cov(zc, rowvar=False))) / 384.0
+            ce_v = float(covariance_error(zc))
+            rm_l.append(rm_v)
+            tr_l.append(tr_v)
+            ce_l.append(ce_v)
+            cls_rows.append({
+                "model_key": f"{run_pref}_s{sd}", "seed": str(sd), "n_val": len(val_all), "emb_dim": 384,
+                "cls_rankme_fullval": round(rm_v, 4), "cls_rankme_fullval_sd": "",
+                "cls_tr_cov_per_d_fullval": round(tr_v, 4), "cls_tr_cov_per_d_fullval_sd": "",
+                "cls_cov_err_fullval": round(ce_v, 4), "cls_cov_err_fullval_sd": "",
+            })
+            del cls_mod
+        cls_rows.append({
+            "model_key": m_key, "seed": "mean_sd", "n_val": len(val_all), "emb_dim": 384,
+            "cls_rankme_fullval": round(float(np.mean(rm_l)), 4),
+            "cls_rankme_fullval_sd": round(sample_sd(rm_l), 4),
+            "cls_tr_cov_per_d_fullval": round(float(np.mean(tr_l)), 4),
+            "cls_tr_cov_per_d_fullval_sd": round(sample_sd(tr_l), 4),
+            "cls_cov_err_fullval": round(float(np.mean(ce_l)), 4),
+            "cls_cov_err_fullval_sd": round(sample_sd(ce_l), 4),
+        })
+        print(f"CLS diag {m_key}: RankMe={np.mean(rm_l):.2f}+/-{sample_sd(rm_l):.2f} CovErr={np.mean(ce_l):.3f}", flush=True)
+    del val_all
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
+    if cls_rows:
+        write_tsv(RESULTS_DIR / "native224_cls_diagnostics_3seed.tsv", cls_rows)
+
+    in1k_val = DATA_DIR / "imagenet-1k" / "val"
+    if not in1k_val.exists():
+        return
+    id_ds = datasets.ImageFolder(str(in1k_val), transform=img_tfm)
+    fit_set = set(int(i) for i in stratified_indices(id_ds.targets, 45000, seed=2027))
+    eval_idx = np.array([i for i in range(len(id_ds)) if i not in fit_set], dtype=np.int64)
+    eval_targets = np.asarray(id_ds.targets, dtype=np.int64)[eval_idx]
+    id1000_idx = eval_idx[stratified_indices(eval_targets, 1000, seed=2028)]
+    id1000 = _norm_imagenet(torch.stack([id_ds[int(i)][0] for i in id1000_idx])).to(device)
+
+    ninco_ds = datasets.ImageFolder(str(DATA_DIR / "NINCO" / "NINCO_OOD_classes"), transform=img_tfm)
+    ni500_idx = stratified_indices(ninco_ds.targets, 500, seed=2027)
+    ni500 = _norm_imagenet(torch.stack([ninco_ds[int(i)][0] for i in ni500_idx])).to(device)
+
+    in1k_zs_rows: list[dict[str, object]] = []
+    for m_key, b_fn in [
+        ("lejepa_s_cls", lambda: load_lejepa_vit_in1k("s16")),
+        ("lejepa_b_cls", lambda: load_lejepa_vit_in1k("b16")),
+        ("dino1_s_cls", lambda: load_official_dino_vit("dino_vits16")),
+        ("dino_s_cls", lambda: load_dino_vit_in1k("s16")),
+        ("ijepa_h_patch", lambda: load_ijepa_vit_in1k("facebook/ijepa_vith14_1k")),
+        ("dinov2_s_cls", lambda: load_dinov2_vit("dinov2_vits14")),
+    ]:
+        bk = b_fn().to(device).eval()
+        id_m = _zero_shot_token_metrics(bk, id1000)
+        oo_m = _zero_shot_token_metrics(bk, ni500)
+        row: dict[str, object] = {"model_key": m_key, "n_id_eval": 1000, "n_ood_eval": 500, "ood": "NINCO"}
+        for sc_name in ("zero_rad", "preln_norm", "patch_coherence", "patch_dispersion"):
+            est, se = bootstrap_auroc_se(id_m[sc_name], oo_m[sc_name], n_boot=2000, seed=71)
+            row[f"ninco_{sc_name}"] = round(est, 4)
+            row[f"ninco_{sc_name}_se"] = round(se, 4)
+        in1k_zs_rows.append(row)
+        print(
+            f"IN1K N_fit=0 {m_key:15s} | 0rad={row['ninco_zero_rad']:.3f} +||h_pre||={row['ninco_preln_norm']:.3f} disp={row['ninco_patch_dispersion']:.3f}",
+            flush=True,
+        )
+        del bk
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+    write_tsv(RESULTS_DIR / "zero_shot_imagenet1k.tsv", in1k_zs_rows)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--part", choices=["all", "u_se", "fullval", "blur", "views", "spectra", "ref_spectra"], default="all"
+        "--part",
+        choices=[
+            "all", "u_se", "fullval", "blur", "views", "spectra",
+            "ref_spectra", "ablation224_addons", "fix_ties_only", "cls_and_in1k_zeroshot",
+        ],
+        default="all",
     )
     args = parser.parse_args()
     if args.part in {"all", "u_se"}:
@@ -681,6 +1020,12 @@ def main() -> None:
         run_singular_spectra_curves(device)
     if args.part == "ref_spectra":
         run_ref_h64_spectrum(device)
+    if args.part == "ablation224_addons":
+        run_ablation224_addons(device)
+    if args.part == "fix_ties_only":
+        run_ablation224_addons(device, ties_only=True)
+    if args.part == "cls_and_in1k_zeroshot":
+        run_cls_and_in1k_zeroshot(device)
 
 
 if __name__ == "__main__":
